@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChemLogger | ห้องปฏิบัติการสืบเสาะสมบัติคอลิเกทีฟ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Sarabun', system-ui, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-3 md:p-5">
+  <div class="max-w-7xl mx-auto space-y-4">
+
+    <!-- Header & Live Temperature -->
+    <header class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-sky-400">ChemLogger : Inquiry Lab (สมบัติคอลิเกทีฟ)</h1>
+        <p class="text-xs text-slate-400">ควบคุม ESP32 สองทางผ่าน Web Bluetooth • วิเคราะห์กราฟการเย็นตัวและหาจุดเยือกแข็ง (Tf)</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- กล่องแสดงอุณหภูมิปัจจุบันแบบสด -->
+        <div class="px-4 py-1.5 rounded-xl bg-slate-950 border border-sky-500/40 flex items-center gap-2">
+          <span class="text-xs text-slate-400">อุณหภูมิปัจจุบัน:</span>
+          <span id="liveTempDisplay" class="text-xl font-bold text-sky-400">--.- °C</span>
+        </div>
+
+        <span id="bleStatus" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">
+          BLE: ยังไม่เชื่อมต่อ
+        </span>
+        <button id="btnConnect" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-sm font-semibold transition">
+          เชื่อมต่อบอร์ด
+        </button>
+        <button id="btnDemo" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold transition">
+          ข้อมูลจำลอง
+        </button>
+        <button id="btnExport" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold transition">
+          Export CSV
+        </button>
+      </div>
+    </header>
+
+    <!-- STEP 1: PREDICT -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h2 class="text-sm font-bold text-amber-400">ขั้นที่ 1 : ทำนายก่อนเริ่มทดลอง (Predict)</h2>
+        <span id="predictStatus" class="text-xs text-slate-400">ยังไม่ได้ตั้งสมมติฐาน</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
+        <select id="predictChoice" class="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100">
+          <option value="">-- เลือกคำทำนาย: เมื่อเติมตัวถูกละลายลงในตัวทำละลายบริสุทธิ์ --</option>
+          <option value="ต่ำลง">จุดเยือกแข็งของสารละลายจะ "ต่ำลง" กว่าตัวทำละลายบริสุทธิ์</option>
+          <option value="สูงขึ้น">จุดเยือกแข็งของสารละลายจะ "สูงขึ้น" กว่าตัวทำละลายบริสุทธิ์</option>
+          <option value="เท่าเดิม">จุดเยือกแข็งของสารละลายจะ "เท่าเดิม" ไม่เปลี่ยนแปลง</option>
+        </select>
+        <input id="predictReason" type="text" placeholder="ระบุเหตุผลเบื้องต้นตามความเข้าใจของกลุ่ม..."
+          class="md:col-span-2 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 placeholder-slate-500" />
+      </div>
+    </section>
+
+    <!-- Remote Control Panel -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold text-slate-400 mr-1">เลือกตัวอย่าง (ซิงก์กับบอร์ด):</span>
+        <button onclick="selectSample(0)" id="sbtn-0" class="px-3 py-2 rounded-xl text-sm font-bold bg-sky-600 text-white">Sample A</button>
+        <button onclick="selectSample(1)" id="sbtn-1" class="px-3 py-2 rounded-xl text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700">Sample B</button>
+        <button onclick="selectSample(2)" id="sbtn-2" class="px-3 py-2 rounded-xl text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700">Sample C</button>
+        <button onclick="selectSample(3)" id="sbtn-3" class="px-3 py-2 rounded-xl text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700">Sample D</button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="text-xs text-slate-400">เก็บค่าทุก:</label>
+        <select id="intervalSelect" onchange="changeInterval(this.value)" class="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-sm">
+          <option value="1">1 วินาที</option>
+          <option value="2">2 วินาที</option>
+          <option value="5">5 วินาที</option>
+          <option value="10">10 วินาที</option>
+          <option value="15">15 วินาที</option>
+          <option value="30">30 วินาที</option>
+          <option value="60">60 วินาที</option>
+        </select>
+        <button onclick="sendCmd('START')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold">▶ START</button>
+        <button onclick="sendCmd('STOP')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-bold">■ STOP</button>
+        <button onclick="clearCurrentSample()" class="px-3 py-2 rounded-xl bg-amber-700 hover:bg-amber-600 text-sm font-bold">ล้าง Sample นี้</button>
+        <button onclick="resetEverything()" class="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-bold">↺ RST ทั้งหมด</button>
+      </div>
+    </section>
+
+    <!-- Sample Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" id="sampleCards"></section>
+
+    <!-- STEP 2: OBSERVE -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold text-sky-400">ขั้นที่ 2 : สังเกตและวิเคราะห์กราฟ (Observe & Mark)</h2>
+          <p class="text-xs text-slate-400">คลิกที่จุดบนเส้นกราฟในช่วงที่อุณหภูมิคงที่ เพื่อปักหมุดจุดเยือกแข็ง (Tf) ของตัวอย่างนั้น</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs text-slate-400">ปักหมุดการสังเกต:</span>
+          <button onclick="addObservation('เริ่มเห็นผลึกแรก')" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-amber-300">+ เริ่มเห็นผลึกแรก</button>
+          <button onclick="addObservation('แข็งตัวสมบูรณ์')" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-cyan-300">+ แข็งตัวสมบูรณ์</button>
+        </div>
+      </div>
+
+      <div class="relative h-[340px] md:h-[400px]">
+        <canvas id="tempChart"></canvas>
+      </div>
+
+      <div id="obsList" class="flex flex-wrap gap-2 text-xs"></div>
+    </section>
+
+    <!-- STEP 3: EXPLAIN (CER) -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-bold text-emerald-400">ขั้นที่ 3 : อธิบายเชิงวิทยาศาสตร์ (Explain – CER)</h2>
+        <button onclick="copyCER()" class="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold">
+          คัดลอกสรุปผล CER
+        </button>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Claim (ข้อกล่าวอ้าง / คำตอบจากการทดลอง)</label>
+          <textarea id="cerClaim" rows="3" placeholder="สรุปผลการเปรียบเทียบจุดเยือกแข็งของ Sample A กับตัวอย่างอื่น..."
+            class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-sm text-slate-100"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Evidence (หลักฐานจากกราฟ - ดึงให้อัตโนมัติ)</label>
+          <textarea id="cerEvidence" rows="3" readonly
+            class="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 text-xs text-amber-200"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Reasoning (เหตุผลทางวิทยาศาสตร์ระดับอนุภาค)</label>
+          <textarea id="cerReasoning" rows="3" placeholder="อธิบายว่าทำไมอนุภาคของตัวถูกละลายจึงทำให้จุดเยือกแข็งเปลี่ยนไป..."
+            class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-sm text-slate-100"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- Data Table -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-sm font-semibold text-slate-200">ตารางเปรียบเทียบข้อมูลแต่ละตัวอย่าง (เรียงตามเวลา)</h2>
+        <span id="rowCount" class="text-xs text-slate-400">0 จุดข้อมูล</span>
+      </div>
+      <div class="overflow-x-auto max-h-60 overflow-y-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="text-xs text-slate-300 border-b border-slate-700 sticky top-0 bg-slate-900">
+            <tr>
+              <th class="py-2 px-3">เวลา (s)</th>
+              <th class="py-2 px-3 text-sky-400">Sample A (°C)</th>
+              <th class="py-2 px-3 text-emerald-400">Sample B (°C)</th>
+              <th class="py-2 px-3 text-orange-400">Sample C (°C)</th>
+              <th class="py-2 px-3 text-rose-400">Sample D (°C)</th>
+            </tr>
+          </thead>
+          <tbody id="wideTableBody" class="divide-y divide-slate-800/60 text-slate-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHAR_UUID    = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+
+    const SAMPLES = [
+      { id: "Sample A", customName: "ตัวทำละลายบริสุทธิ์", color: "#38BDF8" },
+      { id: "Sample B", customName: "สารละลาย 1", color: "#4ADE80" },
+      { id: "Sample C", customName: "สารละลาย 2", color: "#FB923C" },
+      { id: "Sample D", customName: "สารละลาย 3", color: "#F87171" }
+    ];
+
+    let bleDevice = null, bleChar = null, wakeLock = null;
+    let activeSampleIdx = 0;
+    let sampleData = { "Sample A": [], "Sample B": [], "Sample C": [], "Sample D": [] };
+    let latestTemp = { "Sample A": null, "Sample B": null, "Sample C": null, "Sample D": null };
+    let latestTime = { "Sample A": 0, "Sample B": 0, "Sample C": 0, "Sample D": 0 };
+    let markedTf   = { "Sample A": null, "Sample B": null, "Sample C": null, "Sample D": null };
+    let observations = [];
+
+    const tfLinePlugin = {
+      id: "tfLinePlugin",
+      afterDatasetsDraw(chart) {
+        const { ctx, chartArea: { left, right }, scales: { y } } = chart;
+        ctx.save();
+        SAMPLES.forEach(s => {
+          const tf = markedTf[s.id];
+          if (tf === null) return;
+          const yPos = y.getPixelForValue(tf);
+          ctx.beginPath();
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = 1.5;
+          ctx.moveTo(left, yPos);
+          ctx.lineTo(right, yPos);
+          ctx.stroke();
+
+          ctx.fillStyle = s.color;
+          ctx.font = "bold 11px Sarabun, sans-serif";
+          ctx.fillText(`Tf ${s.id}: ${tf.toFixed(2)}°C`, left + 6, yPos - 4);
+        });
+        ctx.restore();
+      }
+    };
+
+    const ctx = document.getElementById("tempChart").getContext("2d");
+    const chart = new Chart(ctx, {
+      type: "line",
+      data: {
+        datasets: SAMPLES.map(s => ({
+          label: s.id,
+          data: [],
+          borderColor: s.color,
+          backgroundColor: s.color,
+          borderWidth: 2.5,
+          pointRadius: 3.5,
+          pointHoverRadius: 7,
+          tension: 0.15,
+          showLine: true
+        }))
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: "nearest", intersect: true },
+        onClick: (evt, elements) => {
+          if (!elements.length) return;
+          const el = elements[0];
+          const sId = SAMPLES[el.datasetIndex].id;
+          const pt = chart.data.datasets[el.datasetIndex].data[el.index];
+          markedTf[sId] = pt.y;
+          chart.update();
+          renderSampleCards();
+          updateEvidenceBox();
+        },
+        plugins: {
+          legend: { labels: { color: "#E2E8F0", font: { size: 13 } } },
+          tooltip: {
+            callbacks: {
+              label: (c) => `${c.dataset.label}: ${c.parsed.y.toFixed(2)} °C (เวลา ${c.parsed.x}s)`
+            }
+          }
+        },
+        scales: {
+          x: {
+            type: "linear",
+            min: 0,
+            title: { display: true, text: "เวลา (วินาที) — เริ่มที่ 0s ทุกตัวอย่าง", color: "#94A3B8" },
+            ticks: { color: "#94A3B8" },
+            grid: { color: "#1E293B" }
+          },
+          y: {
+            title: { display: true, text: "อุณหภูมิ (°C)", color: "#94A3B8" },
+            ticks: { color: "#94A3B8" },
+            grid: { color: "#1E293B" }
+          }
+        }
+      },
+      plugins: [tfLinePlugin]
+    });
+
+    function updateActiveSampleUI(idx) {
+      activeSampleIdx = idx;
+      SAMPLES.forEach((s, i) => {
+        const btn = document.getElementById(`sbtn-${i}`);
+        btn.className = i === idx
+          ? "px-3 py-2 rounded-xl text-sm font-bold bg-sky-600 text-white"
+          : "px-3 py-2 rounded-xl text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700";
+      });
+      renderSampleCards();
+    }
+
+    function renderSampleCards() {
+      const tfA = markedTf["Sample A"];
+      document.getElementById("sampleCards").innerHTML = SAMPLES.map((s, idx) => {
+        const cur = latestTemp[s.id] !== null ? `${latestTemp[s.id].toFixed(2)} °C` : "--.- °C";
+        const tf  = markedTf[s.id] !== null ? `${markedTf[s.id].toFixed(2)} °C` : "คลิกกราฟเพื่อปักหมุด";
+        let deltaHtml = "";
+        if (s.id !== "Sample A" && tfA !== null && markedTf[s.id] !== null) {
+          deltaHtml = `<div class="text-xs font-bold text-emerald-400 mt-1">ΔTf = ${(tfA - markedTf[s.id]).toFixed(2)} °C</div>`;
+        }
+        return `
+          <div class="bg-slate-900 border ${activeSampleIdx === idx ? 'border-sky-500 ring-1 ring-sky-500/40' : 'border-slate-800'} rounded-xl p-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold" style="color:${s.color}">${s.id}</span>
+              ${markedTf[s.id] !== null ? `<button onclick="clearTf('${s.id}')" class="text-[11px] text-slate-400 hover:text-rose-400">ล้าง Tf</button>` : ""}
+            </div>
+            <input type="text" value="${s.customName}" onchange="renameSample(${idx}, this.value)"
+              class="w-full bg-slate-950/70 border border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-200 mt-1.5" />
+            <div class="text-2xl font-bold text-slate-100 mt-2">${cur}</div>
+            <div class="text-xs text-slate-400 mt-1">Tf: <span class="text-amber-300 font-semibold">${tf}</span></div>
+            ${deltaHtml}
+          </div>
+        `;
+      }).join("");
+    }
+
+    window.renameSample = (idx, val) => {
+      SAMPLES[idx].customName = val.trim() || SAMPLES[idx].id;
+      updateEvidenceBox();
+    };
+
+    window.clearTf = (sId) => {
+      markedTf[sId] = null;
+      chart.update();
+      renderSampleCards();
+      updateEvidenceBox();
+    };
+
+    function addDataPoint(sampleId, timeSec, tempC) {
+      const idx = SAMPLES.findIndex(s => s.id === sampleId);
+      if (idx === -1 || Number.isNaN(timeSec) || Number.isNaN(tempC)) return;
+
+      sampleData[sampleId].push({ x: timeSec, y: tempC });
+      latestTemp[sampleId] = tempC;
+      latestTime[sampleId] = timeSec;
+
+      chart.data.datasets[idx].data = sampleData[sampleId];
+      chart.update();
+      renderSampleCards();
+      renderWideTable();
+    }
+
+    function getWideRows() {
+      const timeMap = new Map();
+      SAMPLES.forEach(s => {
+        sampleData[s.id].forEach(pt => {
+          if (!timeMap.has(pt.x)) timeMap.set(pt.x, {});
+          timeMap.get(pt.x)[s.id] = pt.y;
+        });
+      });
+      return Array.from(timeMap.entries()).sort((a, b) => a[0] - b[0]);
+    }
+
+    function renderWideTable() {
+      const rows = getWideRows();
+      const totalPts = SAMPLES.reduce((sum, s) => sum + sampleData[s.id].length, 0);
+      document.getElementById("rowCount").textContent = `${totalPts} จุดข้อมูล (${rows.length} ช่วงเวลา)`;
+
+      const recent = rows.slice(-25).reverse();
+      document.getElementById("wideTableBody").innerHTML = recent.map(([t, vals]) => `
+        <tr>
+          <td class="py-1.5 px-3 font-semibold text-slate-400">${t}</td>
+          ${SAMPLES.map(s => `<td class="py-1.5 px-3">${vals[s.id] !== undefined ? vals[s.id].toFixed(2) : "-"}</td>`).join("")}
+        </tr>
+      `).join("");
+    }
+
+    window.addObservation = (note) => {
+      const sId = SAMPLES[activeSampleIdx].id;
+      const t = latestTime[sId];
+      const temp = latestTemp[sId];
+      if (temp === null) return alert("ยังไม่มีข้อมูลอุณหภูมิของ " + sId);
+      observations.push({ sample: sId, time: t, temp, note });
+      renderObservations();
+      updateEvidenceBox();
+    };
+
+    function renderObservations() {
+      document.getElementById("obsList").innerHTML = observations.map(o => `
+        <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200">
+          <b>${o.sample}</b> @ ${o.time}s (${o.temp.toFixed(2)}°C): ${o.note}
+        </span>
+      `).join("");
+    }
+
+    function updateEvidenceBox() {
+      const lines = [];
+      const tfA = markedTf["Sample A"];
+      SAMPLES.forEach(s => {
+        if (markedTf[s.id] !== null) {
+          let line = `${s.id} (${s.customName}): Tf = ${markedTf[s.id].toFixed(2)} °C`;
+          if (s.id !== "Sample A" && tfA !== null) {
+            line += ` (ΔTf = ${(tfA - markedTf[s.id]).toFixed(2)} °C)`;
+          }
+          lines.push(line);
+        }
+      });
+      if (observations.length) {
+        lines.push("การสังเกต: " + observations.map(o => `${o.sample} ${o.note} ที่ ${o.temp.toFixed(2)}°C`).join(", "));
+      }
+      document.getElementById("cerEvidence").value = lines.length ? lines.join("\n") : "ยังไม่ได้ปักหมุดค่า Tf บนกราฟ";
+    }
+
+    window.copyCER = () => {
+      const pred = document.getElementById("predictChoice").value || "-";
+      const pReas = document.getElementById("predictReason").value || "-";
+      const claim = document.getElementById("cerClaim").value || "-";
+      const ev = document.getElementById("cerEvidence").value || "-";
+      const reas = document.getElementById("cerReasoning").value || "-";
+      const text = `[สมมติฐานก่อนทดลอง]\nคำทำนาย: ${pred} (${pReas})\n\n[สรุปผล CER]\nClaim: ${claim}\nEvidence:\n${ev}\nReasoning: ${reas}`;
+      navigator.clipboard.writeText(text).then(() => alert("คัดลอกสรุปผล CER เรียบร้อยแล้ว"));
+    };
+
+    document.getElementById("predictChoice").addEventListener("change", (e) => {
+      document.getElementById("predictStatus").textContent = e.target.value ? `ทำนายว่า: ${e.target.value}` : "ยังไม่ได้ตั้งสมมติฐาน";
+    });
+
+    async function sendCmd(cmd) {
+      if (!bleChar) return alert("กรุณาเชื่อมต่อบอร์ด ChemLogger ก่อนสั่งงาน");
+      const data = new TextEncoder().encode(cmd);
+      try {
+        if (bleChar.writeValueWithoutResponse) {
+          await bleChar.writeValueWithoutResponse(data);
+        } else {
+          await bleChar.writeValue(data);
+        }
+      } catch (err) {
+        try {
+          await bleChar.writeValue(data);
+        } catch (err2) {
+          console.error("BLE Write Error:", err2);
+        }
+      }
+    }
+    window.sendCmd = sendCmd;
+
+    window.selectSample = (idx) => {
+      updateActiveSampleUI(idx);
+      if (bleChar) sendCmd(`SAMPLE:${idx}`);
+    };
+
+    window.changeInterval = (sec) => {
+      if (bleChar) sendCmd(`INT:${sec}`);
+    };
+
+    window.clearCurrentSample = () => {
+      const s = SAMPLES[activeSampleIdx];
+      if (!confirm(`ต้องการล้างข้อมูลเฉพาะ ${s.id} (${s.customName}) ใช่หรือไม่?`)) return;
+
+      if (bleChar) sendCmd(`CLR:${activeSampleIdx}`);
+
+      sampleData[s.id] = [];
+      latestTemp[s.id] = null;
+      latestTime[s.id] = 0;
+      markedTf[s.id] = null;
+      observations = observations.filter(o => o.sample !== s.id);
+      chart.data.datasets[activeSampleIdx].data = [];
+
+      chart.update();
+      renderSampleCards();
+      renderWideTable();
+      renderObservations();
+      updateEvidenceBox();
+    };
+
+    window.resetEverything = () => {
+      if (!confirm("ต้องการล้างข้อมูลทั้งหมดทุก Sample ใช่หรือไม่?")) return;
+      if (bleChar) sendCmd("RST");
+      clearLocalData();
+    };
+
+    function clearLocalData() {
+      observations = [];
+      SAMPLES.forEach((s, i) => {
+        sampleData[s.id] = [];
+        latestTemp[s.id] = null;
+        latestTime[s.id] = 0;
+        markedTf[s.id] = null;
+        chart.data.datasets[i].data = [];
+      });
+      chart.update();
+      renderSampleCards();
+      renderWideTable();
+      renderObservations();
+      updateEvidenceBox();
+    }
+
+    document.getElementById("btnConnect").addEventListener("click", async () => {
+      if (!navigator.bluetooth) {
+        return alert("เบราว์เซอร์นี้ไม่รองรับ Web Bluetooth กรุณาเปิดด้วย Chrome/Edge (Android/PC) หรือแอป Bluefy (iPad)");
+      }
+      try {
+        setStatus("กำลังค้นหา...", "bg-amber-900/60 text-amber-300");
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "ChemLogger" }],
+          optionalServices: [SERVICE_UUID]
+        });
+        bleDevice.addEventListener("gattserverdisconnected", () => {
+          setStatus("BLE: ตัดการเชื่อมต่อ", "bg-rose-900/60 text-rose-300");
+          document.getElementById("liveTempDisplay").textContent = "--.- °C";
+        });
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        bleChar = await service.getCharacteristic(CHAR_UUID);
+        await bleChar.startNotifications();
+
+        bleChar.addEventListener("characteristicvaluechanged", (e) => {
+          const text = new TextDecoder().decode(e.target.value).trim();
+          const parts = text.split(",");
+          if (parts[0] === "LIVE" && parts.length >= 4) {
+            const sName = parts[1].trim();
+            const tempStr = parts[2].trim();
+            const liveEl = document.getElementById("liveTempDisplay");
+            if (tempStr === "ERR") {
+              liveEl.textContent = "NO DS18";
+            } else {
+              const tVal = parseFloat(tempStr);
+              if (!Number.isNaN(tVal)) liveEl.textContent = `${tVal.toFixed(2)} °C`;
+            }
+            const idx = SAMPLES.findIndex(s => s.id === sName);
+            if (idx !== -1 && idx !== activeSampleIdx) {
+              updateActiveSampleUI(idx);
+            }
+          } else if (parts.length >= 3) {
+            const sName = parts[0].trim();
+            const timeSec = parseFloat(parts[1]);
+            const tempC = parseFloat(parts[2]);
+            if (!Number.isNaN(tempC)) {
+              document.getElementById("liveTempDisplay").textContent = `${tempC.toFixed(2)} °C`;
+            }
+            const idx = SAMPLES.findIndex(s => s.id === sName);
+            if (idx !== -1 && idx !== activeSampleIdx) {
+              updateActiveSampleUI(idx);
+            }
+            addDataPoint(sName, timeSec, tempC);
+          }
+        });
+
+        if ("wakeLock" in navigator) {
+          try { wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+        }
+        setStatus(`BLE: ${bleDevice.name}`, "bg-emerald-900/60 text-emerald-300");
+      } catch (err) {
+        console.error(err);
+        setStatus("BLE: ยังไม่เชื่อมต่อ", "bg-slate-800 text-slate-300");
+      }
+    });
+
+    function setStatus(text, cls) {
+      const el = document.getElementById("bleStatus");
+      el.textContent = text;
+      el.className = `px-3 py-1.5 rounded-full text-xs font-semibold ${cls}`;
+    }
+
+    document.getElementById("btnDemo").addEventListener("click", () => {
+      clearLocalData();
+      const sA = [58.0, 53.5, 49.0, 45.8, 44.0, 43.8, 43.8, 43.7, 43.7, 43.6, 41.8, 39.2, 36.5];
+      const sB = [57.5, 52.0, 47.2, 43.0, 40.2, 39.1, 39.0, 38.9, 38.9, 38.7, 36.8, 34.5, 32.0];
+      sA.forEach((temp, i) => addDataPoint("Sample A", i * 15, temp));
+      sB.forEach((temp, i) => addDataPoint("Sample B", i * 15, temp));
+      document.getElementById("liveTempDisplay").textContent = "32.00 °C";
+    });
+
+    document.getElementById("btnExport").addEventListener("click", () => {
+      const rows = getWideRows();
+      if (!rows.length) return alert("ยังไม่มีข้อมูลสำหรับส่งออก");
+
+      const tfA = markedTf["Sample A"];
+      let csv = "\uFEFF";
+      csv += "=== สรุปผลการทดลอง (ChemLogger Inquiry Lab) ===\n";
+      csv += "Sample,ชื่อสารตัวอย่าง,จุดเยือกแข็ง Tf (°C),ผลต่าง ΔTf เทียบ Sample A (°C)\n";
+      SAMPLES.forEach(s => {
+        const tf = markedTf[s.id] !== null ? markedTf[s.id].toFixed(2) : "-";
+        const dtf = (s.id !== "Sample A" && tfA !== null && markedTf[s.id] !== null)
+          ? (tfA - markedTf[s.id]).toFixed(2) : "-";
+        csv += `${s.id},"${s.customName}",${tf},${dtf}\n`;
+      });
+
+      csv += "\n=== ตารางข้อมูลอุณหภูมิเปรียบเทียบตามเวลา ===\n";
+      csv += `Time (s),${SAMPLES.map(s => `"${s.id} - ${s.customName} (°C)"`).join(",")}\n`;
+      rows.forEach(([t, vals]) => {
+        const cols = SAMPLES.map(s => vals[s.id] !== undefined ? vals[s.id].toFixed(2) : "");
+        csv += `${t},${cols.join(",")}\n`;
+      });
+
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ChemLogger_Samples_${new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    renderSampleCards();
+    updateEvidenceBox();
+  </script>
+</body>
+</html>
+<!-- END OF FILE -->
