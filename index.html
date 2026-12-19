@@ -1097,7 +1097,9 @@
         const loggingFlag = parts[3] === '1';
 
         const sIdx = SAMPLES.findIndex(s => s.name === sName);
-        if (sIdx !== -1 && sIdx !== currentSampleIdx) {
+        // ซิงก์ตัวอย่างจาก ESP32 เฉพาะตอนที่ผู้ใช้เลือกอยู่ในกลุ่ม A-D เท่านั้น
+        // เพื่อไม่ให้เด้งกลับไป A เมื่อผู้ใช้เลือกตัวอย่างเสริม (E, F, G, ...)
+        if (currentSampleIdx < 4 && sIdx !== -1 && sIdx !== currentSampleIdx) {
           currentSampleIdx = sIdx;
           updateSampleUI(sIdx);
         }
@@ -1128,24 +1130,28 @@
         const intervalSec = parseInt(parts[3], 10);
         if (Number.isNaN(elapsedSec) || Number.isNaN(tempC)) return;
 
-        const idx = SAMPLES.findIndex(s => s.name === sName);
+        // หากผู้ใช้เลือกตัวอย่างเสริม (E, F, ...) ให้บันทึกข้อมูลลงตัวอย่างที่เลือกอยู่บนเว็บแอป
+        const targetIdx = currentSampleIdx >= 4 ? currentSampleIdx : SAMPLES.findIndex(s => s.name === sName);
+        if (targetIdx === -1) return;
+        const targetSampleName = SAMPLES[targetIdx].name;
+
         // ถ้าเริ่มบันทึกใหม่แล้ว elapsedSec น้อยกว่าข้อมูลเดิม หรือเป็นจุดแรก ให้ปรับ offset ให้เหมาะสม
-        if (seriesData[idx].length === 0) {
-          startOffsets[idx] = elapsedSec > 0 ? elapsedSec : 0;
-        } else if (startOffsets[idx] !== null && elapsedSec < startOffsets[idx]) {
-          startOffsets[idx] = elapsedSec;
+        if (seriesData[targetIdx].length === 0) {
+          startOffsets[targetIdx] = elapsedSec > 0 ? elapsedSec : 0;
+        } else if (startOffsets[targetIdx] !== null && elapsedSec < startOffsets[targetIdx]) {
+          startOffsets[targetIdx] = elapsedSec;
         }
 
         allLogs.push({
           id: logIdCounter++,
-          sampleName: sName,
+          sampleName: targetSampleName,
           elapsedSec,
           tempC,
           intervalSec,
           timestamp: new Date().toLocaleTimeString('th-TH')
         });
-        seriesData[idx].push({ x: elapsedSec, y: tempC });
-        elapsedTickerSec[idx] = elapsedSec;
+        seriesData[targetIdx].push({ x: elapsedSec, y: tempC });
+        elapsedTickerSec[targetIdx] = elapsedSec;
         rebuildChartData();
         renderStatsCards();
         rebuildTable();
