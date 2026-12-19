@@ -592,6 +592,9 @@
       }
       document.getElementById('live-temp-unit').textContent = unitLabel();
       document.getElementById('live-temp-value').textContent = formatTemp(latestTempC);
+      if (isConnected) {
+        sendBleCommand(unit === 'K' ? 'UNIT:K' : 'UNIT:C');
+      }
       rebuildChartData();
       renderStatsCards();
       renderSnapshotTable();
