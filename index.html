@@ -495,6 +495,10 @@
       updateSampleUI(newIdx);
       renderStatsCards();
       rebuildTable();
+      // ส่งคำสั่งเพิ่มตัวอย่างไปที่ ESP32 (รองรับสูงสุด 8 ตัวอย่าง)
+      if (newIdx < 8) {
+        sendBleCommand(`ADD_SAMPLE:${newSample.displayName}`);
+      }
       showToast(`เพิ่มตัวอย่าง ${code}: ${newSample.displayName} แล้ว`, 'success');
     }
 
@@ -1238,9 +1242,8 @@
         const loggingFlag = parts[3] === '1';
 
         const sIdx = SAMPLES.findIndex(s => s.name === sName);
-        // ซิงก์ตัวอย่างจาก ESP32 เฉพาะตอนที่ผู้ใช้เลือกอยู่ในกลุ่ม A-D เท่านั้น
-        // เพื่อไม่ให้เด้งกลับไป A เมื่อผู้ใช้เลือกตัวอย่างเสริม (E, F, G, ...)
-        if (currentSampleIdx < 4 && sIdx !== -1 && sIdx !== currentSampleIdx) {
+        // ซิงก์ตัวอย่างจาก ESP32 เฉพาะตอนที่พบชื่อตัวอย่างตรงกัน
+        if (sIdx !== -1 && sIdx !== currentSampleIdx) {
           currentSampleIdx = sIdx;
           updateSampleUI(sIdx);
         }
@@ -1263,6 +1266,25 @@
         return;
       }
 
+      // Snapshot from ESP32 button: SNAP,Sample A,12,25.125
+      if (parts[0] === 'SNAP' && parts.length >= 4) {
+        const sName = parts[1];
+        const tempC = parseFloat(parts[3]);
+        if (Number.isNaN(tempC)) return;
+        const sIdx = SAMPLES.findIndex(s => s.name === sName);
+        const s = sIdx !== -1 ? SAMPLES[sIdx] : SAMPLES[currentSampleIdx];
+        snapshotLogs.push({
+          id: snapshotIdCounter++,
+          sampleLabel: `${s.code}: ${s.displayName}`,
+          color: s.color,
+          tempC,
+          timestamp: new Date().toLocaleTimeString('th-TH')
+        });
+        renderSnapshotTable();
+        showToast(`รับค่าเฉพาะจุดจากอุปกรณ์ (${s.code}): ${formatTemp(tempC)} ${unitLabel()}`, 'success');
+        return;
+      }
+
       // Logged point: Sample A,10,25.125,5
       if (parts.length >= 4) {
         const sName = parts[0];
@@ -1271,8 +1293,7 @@
         const intervalSec = parseInt(parts[3], 10);
         if (Number.isNaN(elapsedSec) || Number.isNaN(tempC)) return;
 
-        // หากผู้ใช้เลือกตัวอย่างเสริม (E, F, ...) ให้บันทึกข้อมูลลงตัวอย่างที่เลือกอยู่บนเว็บแอป
-        const targetIdx = currentSampleIdx >= 4 ? currentSampleIdx : SAMPLES.findIndex(s => s.name === sName);
+        const targetIdx = SAMPLES.findIndex(s => s.name === sName);
         if (targetIdx === -1) return;
         const targetSampleName = SAMPLES[targetIdx].name;
 
@@ -1317,7 +1338,7 @@
     function selectSample(idx) {
       currentSampleIdx = idx;
       updateSampleUI(idx);
-      if (idx < 4) {
+      if (idx < 8) {
         sendBleCommand(`SAMPLE:${idx}`);
       }
     }
@@ -1334,6 +1355,11 @@
     function recordSnapshotNow() {
       if (latestTempC === null || Number.isNaN(latestTempC)) {
         showToast('ยังไม่มีค่าอุณหภูมิสด กรุณาเชื่อมต่ออุปกรณ์ก่อน', 'warn');
+        return;
+      }
+      // หากเชื่อมต่อ BLE อยู่ ให้ส่งคำสั่ง SNAP ไปที่ ESP32 เพื่อให้บันทึกลง SD Card และส่งกลับมาแสดงผลที่ตารางพร้อมกัน
+      if (isConnected && bleCharacteristic) {
+        sendBleCommand('SNAP');
         return;
       }
       const s = SAMPLES[currentSampleIdx];
@@ -1354,7 +1380,7 @@
         `ลบข้อมูล ${s.code}`,
         `ต้องการลบข้อมูลทั้งหมดของ "${s.code}: ${s.displayName}" ใช่หรือไม่?`,
         () => {
-          if (idx < 4) sendBleCommand(`CLR:${idx}`);
+          if (idx < 8) sendBleCommand(`CLR:${idx}`);
           const sName = s.name;
           allLogs = allLogs.filter(r => r.sampleName !== sName);
           seriesData[idx] = [];
